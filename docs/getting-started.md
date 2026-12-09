@@ -264,7 +264,7 @@ use and database connections; choose worker and recycling counts for your applic
 | `-workers 4`         | Up to four requests in PHP at once; one per CPU core is a starting point, then measure your workload                           |
 | `-mode prefork`      | Boots once and forks the workers: they share OPcache and memory, so they use much less of it    |
 | `-max-requests 1000` | Replaces a worker after that many requests, in case your application leaks memory              |
-| `-timeout 30s`       | Up to 30 seconds to wait for a worker and process the request; timeout returns 504 and an active timed-out worker is replaced                              |
+| `-timeout 30s`       | Up to 30 seconds to wait for a worker and process the request: 503 when no worker was free in time, 504 when PHP took too long (that worker is replaced) |
 
 Turn OPcache on for the CLI (`opcache.enable_cli=1`, in `php.ini` or with `-php "php -d opcache.enable_cli=1"`).
 
