@@ -326,7 +326,7 @@ and the best choice for each framework.
 | `-workers`       | number of CPUs   | Number of PHP processes                                              |
 | `-max-requests`  | `0`              | Replace a worker after this many requests (0 = never)                |
 | `-watch`         | off              | Development: replace the workers when a file of the application changes ([`-watch`](#development--watch)); not with `-mode prefork` |
-| `-timeout`       | `30s`            | Maximum time to wait for a worker and process a request (then 504 and the worker is killed) |
+| `-timeout`       | `30s`            | Maximum time to wait for a worker and process a request (503 when no worker was free in time; 504 when PHP took too long, and the worker is killed) |
 | `-boot-timeout`  | `30s`            | Maximum time for a worker to boot                                    |
 | `-max-body`      | `32MiB`          | Maximum request body (413 above it)                                  |
 | `-upload-dir`    | system temp dir  | Where uploaded files and the embedded PHP files are written; PHP must see the same path |
