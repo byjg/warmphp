@@ -100,7 +100,7 @@ Laravel ran three times slower, with results that changed by up to 221 % between
 ## How each server runs
 
 **fpm**, **worker** and **prefork** run in one container of the same Docker image,
-`byjg/php:8.5-fpm-nginx` (Alpine, PHP 8.5.12 NTS, its `php`, `php-fpm` and `nginx`), with the same
+`byjg/php:8.5-fpm-nginx` (Alpine, PHP 8.5.13 NTS, nginx 1.30.7, its `php`, `php-fpm` and `nginx`), with the same
 user, mounts and environment, **nginx in front** on `127.0.0.1:18811`, and **4 PHP processes**:
 
 - **fpm**: `php-fpm` with `pm = static` and 4 children, on a Unix socket; nginx serves the
@@ -121,7 +121,7 @@ host network (the databases are on `127.0.0.1`). So the benchmark writes the FPM
 configuration itself, with their temporary files in a folder of its own.
 
 **frankenphp** runs in its own image, [`benchmark/frankenphp/Dockerfile`](https://github.com/byjg/warmphp/blob/master/benchmark/frankenphp/Dockerfile):
-`dunglas/frankenphp:1-php8.5` (Debian, PHP 8.5.11 ZTS) with the extensions the projects need, and a
+`dunglas/frankenphp:1-php8.5` (Debian; FrankenPHP 1.14.2, PHP 8.5.14 ZTS, Caddy 2.11.9) with the extensions the projects need, and a
 Caddyfile of its own: 4 PHP threads, no admin API, no HTTPS, no compression. Caddy also serves the
 static files, so nginx is not there. Its worker script is [`compat/frankenphp.php`](https://github.com/byjg/warmphp/blob/master/compat/frankenphp.php),
 which runs the same boot files of `compat/`, with 4 workers.
@@ -133,20 +133,23 @@ from **frankenphp** is only the worker mode: the same PHP build, the same server
 reading without nginx.
 
 **The two PHP builds are not equally fast**, which matters for the comparison. On this machine, in
-the same CPU test, one process. All values are elapsed milliseconds (ms); lower is better:
+the same CPU test, one process, without OPcache: the median of 15 `password_hash()` at bcrypt cost
+12, and of 7 runs of 20 million integer additions and of a chain of 2 million `md5()`. All values
+are elapsed milliseconds (ms); lower is better:
 
 | PHP build | bcrypt, cost 12 (ms ↓) | Integer loop (ms ↓) | md5 (ms ↓) |
 |---------------------------|----------------:|-------------:|----:|
-| byjg (Alpine, NTS)        |        170.5 ms |       194 ms | 394 ms |
-| FrankenPHP (Debian, ZTS)  |        161.0 ms |       209 ms | 379 ms |
+| byjg (Alpine, NTS)        |        161 ms |       69 ms | 220 ms |
+| FrankenPHP (Debian, ZTS)  |        147 ms |       72 ms | 205 ms |
 
-So FrankenPHP's login is faster whatever the server does, in both its modes: 2 to 4 % against
-FPM's in this benchmark (frankenphp-classic against fpm, which do the same work).
+So FrankenPHP's login is faster whatever the server does, in both its modes: 7 to 11 % against
+FPM's in this benchmark, 2 to 4 % on full-stack CodeIgniter and Laravel, whose login does more
+than bcrypt (frankenphp-classic against fpm, which do the same work).
 
 The **memory** column is what `docker stats` shows for that container after the run (without the
 page cache): nginx, and PHP-FPM or the gateway with its workers; or FrankenPHP alone, in both modes. nginx with
-this configuration and nothing behind it takes 18.6 MiB on this machine, because it starts one
-process per CPU (22); with 4 processes, 6.3 MiB.
+this configuration and nothing behind it takes 11.2 MiB on this machine, because it starts one
+process per CPU (12); with 4 processes, 4.6 MiB.
 
 4 clients run the journeys concurrently, after a warm-up of 5 % of the journeys. The runs of a
 build go in a random order, so no server is always the first after the database starts.
@@ -185,21 +188,19 @@ took 1.1 to 1.9 % longer, within the difference between rounds.
 each, 30,600 journeys, **none failed the checks**. Each row is the complete round selected by its median journeys/s across the three rounds;
 its step times and memory are from that same round, not independent medians. The
 `spread` column of [`benchmark/results.tsv`](https://github.com/byjg/warmphp/blob/master/benchmark/results.tsv) is `(maximum journeys/s − minimum journeys/s) / median journeys/s × 100`:
-at most 11 %, and 1 % at the median, so treat a difference under about 5 % as too close to call; three short rounds are not a significance test. Each round is also in `benchmark/results-round<n>.tsv`.
-Intel Core Ultra 9 185H (22 CPUs), 30 GB, Docker, every build on MySQL 8.4. All Docker containers
-were removed before the first round, and the machine-wide `cpu` column reads 16 to 19 % in every
-run. A journey's login is bcrypt, about half of it or more, so
+at most 12 %, and 1 % at the median, so treat a difference under about 5 % as too close to call; three short rounds are not a significance test. Each round is also in `benchmark/results-round<n>.tsv`.
+AMD Ryzen 5 7640HS (6 cores, 12 CPUs), 30 GB, Linux 7.3, the `powersave` governor, Docker, every
+build on MySQL 8.4. No other container was running, and the machine-wide `cpu` column reads 29 to
+43 % in every run. A journey's login is bcrypt, about half of it or more, so
 the "7 steps" tables below show the frameworks and the servers better.
 
-**A few rows vary more than the rest.** 92 of the 102 rows differ by 3 % or less between rounds. The
-exceptions are full-stack CakePHP on prefork with OPcache, 11 % (14.6, 13.7 and 15.2 journeys/s),
-the Symfony API on prefork with OPcache, 8 %, and the CakePHP API on classic FrankenPHP and the
-Laravel API (shared application) on prefork, 7 %. Each of those is one run, not a whole round:
-the other runs of the same rounds are steady. The step that moves is `edit`, the first write (full-stack
-CakePHP on prefork took 26, 50 and 17 ms for it; the Symfony API on prefork, 12, 12 and 42), and the
-same step varies inside rows whose journeys/s do not: the Symfony API on FrankenPHP with
-OPcache took 11, 23 and 26 ms for it in the three rounds, so its 43 ms for the 7 steps, against
-35 on prefork and 31 on FrankenPHP without OPcache, is that step, not the server.
+**A few rows vary more than the rest.** 86 of the 102 rows differ by 3 % or less between rounds, and
+13 of the other 16 by 4 or 5 %, 11 of them CodeIgniter's. The two widest are full-stack
+CodeIgniter on classic FrankenPHP with OPcache, 12 % (10.1, 9.3 and 10.4 journeys/s), and the
+CodeIgniter API on the plain worker without OPcache, 9 %. Each of those is one run, not a whole
+round: the other runs of the same rounds are steady. The step that moves is `edit`, the first write:
+40, 71 and 39 ms for the first, 14, 35 and 14 ms for the second. Full-stack CakePHP on FPM with
+OPcache, 6 %, is the same step in its third round (20, 21 and 30 ms).
 
 ### Reading the results
 
@@ -221,23 +222,23 @@ OPcache took 11, 23 and 26 ms for it in the three rounds, so its 43 ms for the 7
 
 | Build | PHP-FPM + nginx | FrankenPHP classic | WarmPHP worker + nginx | WarmPHP prefork + nginx | FrankenPHP worker |
 |---|---:|---:|---:|---:|---:|
-| Gluo | 16.8 | 17.3 | 18.2 | 18.1 | 19.5 |
-| Symfony | 9.3 | 9.4 | 10.1 | 10.1 | 10.4 |
-| CakePHP | 17.1 | 17.8 | 18.5 | 18.5 | 19.7 |
-| CodeIgniter | 15.7 | 15.8 | 16.2 | 16.3 | 16.8 |
-| Laravel, new app | 13.2 | 13.6 | 10.6 | 12.9 | 14.2 |
-| Laravel, shared app | 13.2 | 13.6 | 15.6 | 15.7 | 16.7 |
+| Gluo | 18.1 | 19.1 | 19.6 | 19.6 | 21.1 |
+| Symfony | 9.6 | 10.2 | 10.8 | 10.8 | 11.8 |
+| CakePHP | 18.3 | 19.2 | 20.0 | 19.9 | 21.9 |
+| CodeIgniter | 16.3 | 17.0 | 17.0 | 18.0 | 18.3 |
+| Laravel, new app | 14.4 | 15.0 | 11.6 | 14.0 | 15.6 |
+| Laravel, shared app | 14.4 | 15.0 | 17.0 | 16.8 | 18.3 |
 
 **OPcache off — Throughput (journeys/s ↑); four PHP workers.**
 
 | Build | PHP-FPM + nginx | FrankenPHP classic | WarmPHP worker + nginx | WarmPHP prefork + nginx | FrankenPHP worker |
 |---|---:|---:|---:|---:|---:|
-| Gluo | 10.5 | 10.7 | 18.1 | 18.1 | 19.4 |
-| Symfony | 4.6 | 4.6 | 10.1 | 10.1 | 10.7 |
-| CakePHP | 7.7 | 7.8 | 18.4 | 18.4 | 19.7 |
-| CodeIgniter | 8.1 | 8.1 | 16.1 | 16.1 | 16.6 |
-| Laravel, new app | 4.3 | 4.3 | 11.3 | 11.1 | 12.4 |
-| Laravel, shared app | 4.3 | 4.3 | 15.7 | 15.6 | 16.5 |
+| Gluo | 11.5 | 11.7 | 19.7 | 19.6 | 21.1 |
+| Symfony | 5.0 | 5.0 | 10.8 | 10.8 | 11.8 |
+| CakePHP | 8.5 | 8.6 | 20.2 | 20.0 | 21.7 |
+| CodeIgniter | 8.9 | 9.0 | 17.4 | 17.7 | 17.5 |
+| Laravel, new app | 4.8 | 4.8 | 12.2 | 12.0 | 13.6 |
+| Laravel, shared app | 4.8 | 4.8 | 16.7 | 17.1 | 18.3 |
 
 
 **fullstack** (Gluo is the API above)
@@ -246,21 +247,21 @@ OPcache took 11, 23 and 26 ms for it in the three rounds, so its 43 ms for the 7
 
 | Build | PHP-FPM + nginx | FrankenPHP classic | WarmPHP worker + nginx | WarmPHP prefork + nginx | FrankenPHP worker |
 |---|---:|---:|---:|---:|---:|
-| Symfony | 8.1 | 8.2 | 9.2 | 9.2 | 9.8 |
-| CakePHP | 13.9 | 14.2 | 15.0 | 14.6 | 16.4 |
-| CodeIgniter | 9.9 | 9.9 | 11.0 | 11.3 | 11.3 |
-| Laravel, new app | 5.6 | 5.6 | 4.7 | 5.4 | 5.8 |
-| Laravel, shared app | 5.6 | 5.6 | 6.1 | 6.1 | 6.3 |
+| Symfony | 8.3 | 8.7 | 9.9 | 10.0 | 10.8 |
+| CakePHP | 15.0 | 15.7 | 17.0 | 17.1 | 18.5 |
+| CodeIgniter | 10.4 | 10.1 | 11.4 | 11.3 | 11.4 |
+| Laravel, new app | 5.9 | 5.9 | 5.1 | 5.7 | 6.1 |
+| Laravel, shared app | 5.9 | 5.9 | 6.5 | 6.5 | 6.6 |
 
 **OPcache off — Throughput (journeys/s ↑); four PHP workers.**
 
 | Build | PHP-FPM + nginx | FrankenPHP classic | WarmPHP worker + nginx | WarmPHP prefork + nginx | FrankenPHP worker |
 |---|---:|---:|---:|---:|---:|
-| Symfony | 3.1 | 3.1 | 9.1 | 9.1 | 9.7 |
-| CakePHP | 5.3 | 5.1 | 14.8 | 14.8 | 16.1 |
-| CodeIgniter | 4.7 | 4.7 | 10.7 | 10.7 | 10.9 |
-| Laravel, new app | 2.3 | 2.3 | 4.9 | 4.9 | 5.2 |
-| Laravel, shared app | 2.3 | 2.3 | 6.0 | 6.0 | 6.2 |
+| Symfony | 3.4 | 3.4 | 9.9 | 9.8 | 10.7 |
+| CakePHP | 5.8 | 5.9 | 16.6 | 16.7 | 18.1 |
+| CodeIgniter | 5.0 | 4.9 | 10.9 | 11.3 | 11.0 |
+| Laravel, new app | 2.4 | 2.4 | 5.2 | 5.2 | 5.5 |
+| Laravel, shared app | 2.4 | 2.4 | 6.5 | 6.4 | 6.5 |
 
 
 ### The 7 steps after the login, ms (lower is better)
@@ -274,77 +275,77 @@ suite.
 
 | Build | PHP-FPM + nginx | FrankenPHP classic | WarmPHP worker + nginx | WarmPHP prefork + nginx | FrankenPHP worker |
 |---|---:|---:|---:|---:|---:|
-| Gluo | 42 | 43 | 27 | 26 | 23 |
-| Symfony API | 65 | 71 | 35 | 35 | 43 |
-| CakePHP API | 53 | 52 | 36 | 37 | 32 |
-| CodeIgniter API | 70 | 75 | 63 | 61 | 62 |
-| Laravel API, new app | 87 | 87 | 137 | 94 | 78 |
-| Laravel API, shared | 87 | 87 | 47 | 46 | 42 |
-| Symfony full-stack | 108 | 118 | 65 | 65 | 57 |
-| CakePHP full-stack | 96 | 98 | 77 | 86 | 66 |
-| CodeIgniter full-stack | 175 | 180 | 141 | 136 | 140 |
-| Laravel full-stack, new app | 270 | 279 | 360 | 294 | 259 |
-| Laravel full-stack, shared | 270 | 279 | 226 | 220 | 217 |
+| Gluo | 38 | 40 | 23 | 23 | 23 |
+| Symfony API | 68 | 71 | 33 | 35 | 32 |
+| CakePHP API | 47 | 50 | 30 | 30 | 28 |
+| CodeIgniter API | 65 | 74 | 56 | 50 | 61 |
+| Laravel API, new app | 80 | 82 | 137 | 85 | 71 |
+| Laravel API, shared | 80 | 82 | 42 | 43 | 39 |
+| Symfony full-stack | 114 | 125 | 60 | 58 | 58 |
+| CakePHP full-stack | 85 | 88 | 59 | 59 | 56 |
+| CodeIgniter full-stack | 167 | 184 | 138 | 137 | 148 |
+| Laravel full-stack, new app | 239 | 254 | 319 | 256 | 236 |
+| Laravel full-stack, shared | 239 | 254 | 192 | 191 | 195 |
 
 **OPcache off — Post-login time (ms ↓); four PHP workers.**
 
 | Build | PHP-FPM + nginx | FrankenPHP classic | WarmPHP worker + nginx | WarmPHP prefork + nginx | FrankenPHP worker |
 |---|---:|---:|---:|---:|---:|
-| Gluo | 164 | 163 | 26 | 27 | 24 |
-| Symfony API | 449 | 449 | 35 | 35 | 31 |
-| CakePHP API | 301 | 301 | 37 | 38 | 33 |
-| CodeIgniter API | 277 | 282 | 62 | 64 | 64 |
-| Laravel API, new app | 641 | 634 | 130 | 135 | 110 |
-| Laravel API, shared | 641 | 634 | 46 | 47 | 44 |
-| Symfony full-stack | 743 | 750 | 67 | 67 | 60 |
-| CakePHP full-stack | 467 | 474 | 79 | 79 | 71 |
-| CodeIgniter full-stack | 511 | 524 | 147 | 150 | 150 |
-| Laravel full-stack, new app | 1040 | 1037 | 352 | 356 | 319 |
-| Laravel full-stack, shared | 1040 | 1037 | 230 | 230 | 228 |
+| Gluo | 148 | 155 | 22 | 23 | 22 |
+| Symfony API | 414 | 432 | 32 | 35 | 31 |
+| CakePHP API | 268 | 276 | 29 | 30 | 29 |
+| CodeIgniter API | 249 | 258 | 52 | 53 | 63 |
+| Laravel API, new app | 567 | 574 | 123 | 126 | 100 |
+| Laravel API, shared | 567 | 574 | 43 | 40 | 40 |
+| Symfony full-stack | 687 | 707 | 61 | 64 | 62 |
+| CakePHP full-stack | 420 | 424 | 63 | 63 | 60 |
+| CodeIgniter full-stack | 486 | 512 | 148 | 143 | 157 |
+| Laravel full-stack, new app | 964 | 999 | 305 | 308 | 282 |
+| Laravel full-stack, shared | 964 | 999 | 196 | 200 | 208 |
 
 
 ### Memory, MiB (lower is better)
 
 The whole container, with 4 PHP workers: one `docker stats` reading at the end of the run, not a
-peak or a steady state. FPM, worker and prefork include nginx (18.6 MiB here);
+peak or a steady state. FPM, worker and prefork include nginx (11.2 MiB here);
 FrankenPHP, in both modes, is alone.
 
 **OPcache on — Container memory (MiB ↓); four PHP workers.**
 
 | Build | PHP-FPM + nginx | FrankenPHP classic | WarmPHP worker + nginx | WarmPHP prefork + nginx | FrankenPHP worker |
 |---|---:|---:|---:|---:|---:|
-| Gluo | 48 | 44 | 108 | 59 | 51 |
-| Symfony API | 60 | 59 | 161 | 85 | 67 |
-| CakePHP API | 56 | 51 | 161 | 96 | 62 |
-| CodeIgniter API | 56 | 51 | 127 | 72 | 60 |
-| Laravel API, new app | 73 | 71 | 146 | 104 | 108 |
-| Laravel API, shared | 73 | 71 | 221 | 107 | 102 |
-| Symfony full-stack | 67 | 66 | 208 | 118 | 82 |
-| CakePHP full-stack | 61 | 56 | 173 | 109 | 65 |
-| CodeIgniter full-stack | 70 | 68 | 149 | 89 | 79 |
-| Laravel full-stack, new app | 99 | 96 | 244 | 182 | 206 |
-| Laravel full-stack, shared | 99 | 96 | 259 | 137 | 134 |
+| Gluo | 39 | 43 | 99 | 50 | 49 |
+| Symfony API | 53 | 56 | 155 | 79 | 69 |
+| CakePHP API | 47 | 50 | 152 | 89 | 59 |
+| CodeIgniter API | 47 | 50 | 118 | 62 | 59 |
+| Laravel API, new app | 65 | 69 | 224 | 95 | 107 |
+| Laravel API, shared | 65 | 69 | 213 | 99 | 102 |
+| Symfony full-stack | 59 | 64 | 200 | 112 | 83 |
+| CakePHP full-stack | 53 | 54 | 163 | 98 | 65 |
+| CodeIgniter full-stack | 64 | 66 | 140 | 80 | 76 |
+| Laravel full-stack, new app | 91 | 91 | 301 | 172 | 203 |
+| Laravel full-stack, shared | 91 | 91 | 254 | 132 | 134 |
 
 **OPcache off — Container memory (MiB ↓); four PHP workers.**
 
 | Build | PHP-FPM + nginx | FrankenPHP classic | WarmPHP worker + nginx | WarmPHP prefork + nginx | FrankenPHP worker |
 |---|---:|---:|---:|---:|---:|
-| Gluo | 59 | 55 | 92 | 63 | 57 |
-| Symfony API | 97 | 93 | 142 | 112 | 99 |
-| CakePHP API | 76 | 75 | 142 | 110 | 78 |
-| CodeIgniter API | 76 | 72 | 108 | 80 | 74 |
-| Laravel API, new app | 143 | 139 | 114 | 166 | 179 |
-| Laravel API, shared | 143 | 139 | 181 | 114 | 146 |
-| Symfony full-stack | 106 | 101 | 184 | 152 | 125 |
-| CakePHP full-stack | 85 | 75 | 152 | 120 | 89 |
-| CodeIgniter full-stack | 91 | 87 | 134 | 104 | 101 |
-| Laravel full-stack, new app | 170 | 167 | 275 | 243 | 294 |
-| Laravel full-stack, shared | 170 | 167 | 219 | 149 | 184 |
+| Gluo | 50 | 53 | 84 | 54 | 57 |
+| Symfony API | 91 | 97 | 134 | 105 | 98 |
+| CakePHP API | 67 | 73 | 133 | 101 | 77 |
+| CodeIgniter API | 67 | 70 | 99 | 71 | 72 |
+| Laravel API, new app | 135 | 138 | 105 | 68 | 177 |
+| Laravel API, shared | 135 | 138 | 171 | 106 | 144 |
+| Symfony full-stack | 98 | 100 | 176 | 143 | 123 |
+| CakePHP full-stack | 78 | 77 | 142 | 112 | 88 |
+| CodeIgniter full-stack | 80 | 82 | 124 | 95 | 98 |
+| Laravel full-stack, new app | 161 | 167 | 266 | 236 | 292 |
+| Laravel full-stack, shared | 161 | 167 | 215 | 146 | 185 |
 
 
 Laravel with a new application per request is measured at whatever point `-max-requests 30` left it,
-so its memory moves between rounds (146 to 218 MiB, API worker with OPcache; 91 to 112 MiB on
-prefork).
+so its memory moves between rounds (188 to 224 MiB, API worker with OPcache; 83 to 95 MiB on
+prefork, and 66 to 148 MiB there without OPcache).
 
 ### Selected step timings, OPcache on
 
@@ -357,24 +358,24 @@ Login and the login page are excluded from that total.
 
 | Build                      | Server     | page (ms ↓) | login (ms ↓) | list1 (ms ↓) | list2 (ms ↓) | get (ms ↓) | edit (ms ↓) | add (ms ↓) | Post-login total (ms ↓) |
 |----------------------------|------------|-----:|-------:|------:|------:|----:|-----:|-----:|--------:|
-| Gluo                       | WarmPHP prefork + nginx |    — |    194 |   1.7 |   1.6 | 0.9 |  9.5 |  9.2 |      26 |
-|                            | FrankenPHP worker |    — |    181 |   1.4 |   1.2 | 0.7 |  8.8 |  8.7 |      23 |
-| Symfony API                | WarmPHP prefork + nginx |    — |    361 |   3.2 |   2.9 | 1.8 | 12.3 |  9.8 |      35 |
-|                            | FrankenPHP worker |    — |    341 |   2.7 |   2.5 | 1.6 | 23.3 |  8.8 |      43 |
-| CakePHP API                | WarmPHP prefork + nginx |    — |    179 |   3.5 |   3.0 | 1.8 | 14.0 | 10.4 |      37 |
-|                            | FrankenPHP worker |    — |    170 |   2.7 |   2.5 | 1.5 | 12.0 |  9.6 |      32 |
-| CodeIgniter API            | WarmPHP prefork + nginx |    — |    185 |   7.5 |   6.5 | 5.3 | 16.9 | 13.7 |      61 |
-|                            | FrankenPHP worker |    — |    176 |   8.3 |   6.6 | 5.9 | 15.9 | 13.4 |      62 |
-| Laravel API, shared        | WarmPHP prefork + nginx |    — |    209 |   5.4 |   5.3 | 3.1 | 11.2 | 11.3 |      46 |
-|                            | FrankenPHP worker |    — |    197 |   4.9 |   4.5 | 2.6 | 10.5 | 10.2 |      42 |
-| Symfony full-stack         | WarmPHP prefork + nginx |  2.4 |    367 |   6.6 |   6.1 | 4.1 | 17.7 | 18.4 |      65 |
-|                            | FrankenPHP worker |  2.1 |    347 |   5.2 |   5.0 | 3.5 | 16.8 | 16.4 |      57 |
-| CakePHP full-stack         | WarmPHP prefork + nginx |  2.3 |    186 |   9.7 |   9.2 | 3.1 | 26.1 | 19.2 |      86 |
-|                            | FrankenPHP worker |  1.8 |    176 |   8.2 |   7.8 | 2.7 | 16.6 | 15.0 |      66 |
-| CodeIgniter full-stack     | WarmPHP prefork + nginx |  5.5 |    212 |  16.6 |  15.9 | 7.1 | 28.6 | 35.5 |     136 |
-|                            | FrankenPHP worker |  5.8 |    206 |  16.3 |  16.4 | 7.9 | 30.5 | 37.1 |     140 |
-| Laravel full-stack, shared | WarmPHP prefork + nginx | 14.6 |    417 |  30.1 |  30.1 | 9.2 | 44.4 | 44.6 |     220 |
-|                            | FrankenPHP worker | 13.3 |    404 |  29.8 |  30.0 | 8.2 | 43.0 | 43.5 |     217 |
+| Gluo                       | WarmPHP prefork + nginx |    — |    179 |   1.0 |   1.1 | 0.6 |  8.8 |  9.3 |      23 |
+|                            | FrankenPHP worker |    — |    164 |   0.9 |   0.9 | 0.4 |  8.6 | 10.0 |      23 |
+| Symfony API                | WarmPHP prefork + nginx |    — |    336 |   1.9 |   1.7 | 1.1 | 13.2 | 13.0 |      35 |
+|                            | FrankenPHP worker |    — |    307 |   1.8 |   1.5 | 1.0 | 11.9 | 12.1 |      32 |
+| CakePHP API                | WarmPHP prefork + nginx |    — |    170 |   1.9 |   1.7 | 1.1 | 10.8 | 10.8 |      30 |
+|                            | FrankenPHP worker |    — |    154 |   1.6 |   1.4 | 0.9 |  9.9 | 10.4 |      28 |
+| CodeIgniter API            | WarmPHP prefork + nginx |    — |    172 |   4.7 |   4.3 | 4.2 | 14.8 | 13.6 |      50 |
+|                            | FrankenPHP worker |    — |    158 |   6.0 |   5.8 | 5.1 | 16.5 | 16.6 |      61 |
+| Laravel API, shared        | WarmPHP prefork + nginx |    — |    194 |   3.9 |   3.6 | 2.3 | 13.0 | 12.4 |      43 |
+|                            | FrankenPHP worker |    — |    177 |   3.7 |   3.5 | 2.2 | 11.6 | 11.1 |      39 |
+| Symfony full-stack         | WarmPHP prefork + nginx |  2.3 |    341 |   5.3 |   5.0 | 3.4 | 15.9 | 18.1 |      58 |
+|                            | FrankenPHP worker |  2.4 |    310 |   4.7 |   4.7 | 3.5 | 16.3 | 19.8 |      58 |
+| CakePHP full-stack         | WarmPHP prefork + nginx |  1.8 |    173 |   6.1 |   6.4 | 2.4 | 14.5 | 16.5 |      59 |
+|                            | FrankenPHP worker |  1.4 |    157 |   5.8 |   6.1 | 2.2 | 14.3 | 15.6 |      56 |
+| CodeIgniter full-stack     | WarmPHP prefork + nginx |  4.9 |    210 |  15.5 |  15.5 | 7.2 | 31.2 | 36.7 |     137 |
+|                            | FrankenPHP worker |  6.0 |    196 |  16.4 |  16.5 | 8.3 | 32.7 | 40.2 |     148 |
+| Laravel full-stack, shared | WarmPHP prefork + nginx | 15.1 |    402 |  24.8 |  25.1 | 7.6 | 41.8 | 41.6 |     191 |
+|                            | FrankenPHP worker | 14.4 |    387 |  26.3 |  26.1 | 7.3 | 41.9 | 40.9 |     195 |
 
 Every step of every run, with p50, p99 and the CPU, is in [`benchmark/results.tsv`](https://github.com/byjg/warmphp/blob/master/benchmark/results.tsv).
 Here `p50` is the median journey duration and `p99` is the 99th-percentile duration, both in ms
@@ -435,7 +436,7 @@ Then, from this repository:
 
 ```bash
 BENCH_JOURNEYS=10 BENCH_ONLY=gluo make benchmark                # a smoke run of one build; its database must be up
-BENCH_CLIENTS=4 BENCH_JOURNEYS=100 benchmark/rounds.sh 3        # these results: about 1 h 45
+BENCH_CLIENTS=4 BENCH_JOURNEYS=100 benchmark/rounds.sh 3        # these results: about 1 h 35
 python3 benchmark/median.py                                     # benchmark/results.tsv, from the rounds
 ```
 

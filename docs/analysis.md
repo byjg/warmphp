@@ -23,38 +23,39 @@ See [measurement method and variation](benchmark.md#results).
 
 ## The short answer
 
-In this four-worker CRUD benchmark, WarmPHP prefork improved median journey throughput by about 8 %
-over FPM and reduced combined post-login latency by about 22 %, while using about 43 % more container
-memory. Its observed performance was close to FrankenPHP's worker mode on most shared-application
+In this four-worker CRUD benchmark, WarmPHP prefork improved median journey throughput by about 10 %
+over FPM and reduced combined post-login latency by about 31 %, while using about 50 % more container
+memory. After the login, its performance matched FrankenPHP's worker mode on the shared-application
 workloads. These results do not establish production capacity or long-running reliability.
 
-- **Is WarmPHP valid? With `-mode prefork`, yes, as a technical result.** In 8 of the 9
-  shared-application builds, its seven post-login operations were within 8 ms of FrankenPHP's
-  combined time (the exception is full-stack CakePHP, 20 ms), and it beats FPM on whole journeys in
+- **Is WarmPHP valid? With `-mode prefork`, yes, as a technical result.** In all 9
+  shared-application builds, its seven post-login operations were at most 4 ms slower than FrankenPHP's
+  combined time, and 10–11 ms faster on CodeIgniter's two builds. It beats FPM on whole journeys in
   9 of 11 builds, without touching the application or the PHP build. It is not proven in production.
-- **Highest observed throughput**: FrankenPHP's worker mode, in all 11 configurations; prefork is
-  level on full-stack CodeIgniter (11.3 against 11.3). Its lead over prefork goes from 0 % to 12 %,
-  about 6.5 % at the median, and part of that is its PHP build.
+- **Highest observed throughput**: FrankenPHP's worker mode, in 10 of 11 configurations; on
+  full-stack CodeIgniter the plain worker is level with it (11.4 against 11.4) and prefork reads 11.3.
+  Its lead over prefork goes from 1 % to 11 %, about 8 % at the median, and most of it is the login:
+  its PHP build runs bcrypt about 9 % faster.
 - **The speed is the worker mode, not FrankenPHP**: in its classic mode, which runs the front
-  controller on every request, FrankenPHP is FPM's speed, ×1.01 FPM's journeys/s at the median.
+  controller on every request, FrankenPHP is FPM's speed, ×1.04 FPM's journeys/s at the median, all of
+  it from its faster login.
 - **WarmPHP prefork improves on FPM in most tested builds**, while its shared-application
   throughput is close to WarmPHP worker. It runs the PHP you already have: a distribution's `php-cli` or any image. A PHP
   security fix arrives with your PHP packages, not with a server release; the gateway is a Go binary
   you keep up to date as well **(judgment)**. When memory decides, FPM is the second choice.
-- **Least memory**: the two servers that boot on every request. FrankenPHP classic reads 1–5 MiB
-  less than FPM in all 11 builds, but without nginx in its figure; with nginx estimated at 4
-  processes, FPM is 7–11 MiB lower.
+- **Least memory**: the two servers that boot on every request, FPM first: it reads 0–5 MiB less
+  than FrankenPHP classic in all 11 builds, with nginx in its figure and not in classic's.
 - **With `-mode worker`, the gateway is the fallback**: the same speed as pre-fork with a shared
-  application, and ×1.6 to ×2.1 its memory. It is for a PHP without `pcntl`, or an application that
+  application, and ×1.7 to ×2.2 its memory. It is for a PHP without `pcntl`, or an application that
   does not survive a fork.
 - **What decides most is not the server**: bcrypt is half or more of each journey, and a Laravel
   application with a new instance per request gives away the gain of any worker.
 
 | | PHP-FPM + nginx | FrankenPHP classic | WarmPHP worker + nginx | WarmPHP prefork + nginx | FrankenPHP worker |
 |--------------------------------------------|-------:|-------:|-------:|-------:|-------:|
-| Throughput ratio: server / FPM (↑) | 1.00× | ×1.01 (1.00–1.04) | ×1.08 (0.80–1.18) | ×1.08 (0.97–1.18) | ×1.14 (1.04–1.26) |
-| Post-login speedup: FPM time / server time (↑) | 1.00× | ×0.97 (0.91–1.03) | ×1.24 (0.63–1.87) | ×1.29 (0.92–1.89) | ×1.46 (1.04–2.08) |
-| Container memory ratio: server / FPM (↓) | 1.00× | ×0.97 (0.91–0.98) | ×2.63 (1.99–3.09) | ×1.43 (1.23–1.85) | ×1.12 (1.06–2.09) |
+| Throughput ratio: server / FPM (↑) | 1.00× | ×1.04 (0.97–1.06) | ×1.10 (0.81–1.19) | ×1.10 (0.97–1.19) | ×1.17 (1.03–1.29) |
+| Post-login speedup: FPM time / server time (↑) | 1.00× | ×0.94 (0.87–0.97) | ×1.45 (0.58–2.04) | ×1.46 (0.93–1.98) | ×1.53 (1.01–2.14) |
+| Container memory ratio: server / FPM (↓) | 1.00× | ×1.05 (1.00–1.11) | ×3.07 (2.19–3.43) | ×1.50 (1.25–1.91) | ×1.31 (1.18–2.23) |
 | Journeys that failed checks (count; lower is better) |      0 |      0 |      0 |      0 |      0 |
 | Application changed                        |     no |     no |     no |     no |     no |
 | One boot file per framework needed         |     no |     no |    yes |    yes |    yes |
@@ -62,8 +63,8 @@ workloads. These results do not establish production capacity or long-running re
 Ratios are unitless: 1.00× is the FPM baseline. The first three rows give the median and min–max range
 of the per-build ratios across 11 configurations, with OPcache on. This is a median across builds,
 not a pooled throughput measurement. Each build uses the round selected by median throughput;
-latency and memory come from that round. A 1.29× speedup means about 22 % less elapsed time
-(`1 − 1/1.29`), while a 1.43× memory ratio means 43 % more memory.
+latency and memory come from that round. A 1.46× speedup means about 31 % less elapsed time
+(`1 − 1/1.46`), while a 1.50× memory ratio means 50 % more memory.
 The zero failures cover **30,600 journeys in total across all servers, OPcache settings and rounds**,
 not 30,600 per server.
 
@@ -76,22 +77,22 @@ Throughput is in journeys/s (higher is better); operation times are in ms and me
 
 | Category                                    | Best observed configuration              | Measurements                                                                        |
 |---------------------------------------------|------------------------------------------|--------------------------------------------------------------------------------|
-| Most journeys/s                             | **CakePHP API on FrankenPHP**            | 19.7; Gluo 19.5; on prefork CakePHP 18.5, Gluo 18.1                            |
-| Most journeys/s, FPM                        | **CakePHP API**                          | 17.1; Gluo 16.8, CodeIgniter API 15.7                                          |
-| Highest full-stack throughput (journeys/s)                       | **CakePHP**                              | 16.4 on FrankenPHP, 14.6 on prefork, 13.9 on FPM                               |
-| Lowest combined latency (7 steps)           | **Gluo**                                 | 23 ms; CakePHP and Symfony APIs 32–43 on the workers; with FPM, Gluo 42, CakePHP 53 |
-| Pages of 50 products                        | **Gluo**                                 | 1.2–1.7 ms; CakePHP and Symfony 2.5–3.6                                        |
-| Read one product                            | **Gluo**                                 | 0.7–0.9 ms; 1.5–1.8 for Symfony and CakePHP                                    |
-| Writes (edit + add)                         | **Gluo**                                 | 17 ms; Laravel 21, CakePHP 22, Symfony 22, CodeIgniter 29 (the best of prefork and FrankenPHP) |
-| Least memory                                | **Gluo on FrankenPHP classic or FPM**    | 44 MiB without nginx, 48 with it; 51 on FrankenPHP, 59 on prefork              |
-| Highest FPM/classic throughput without OPcache                | **Gluo**, among the FPM and classic runs | 10.5 journeys/s, 164 ms on FPM; the other APIs 4.3–8.1, 277–641 ms             |
-| Largest gain from staying booted            | **Laravel API, shared**                  | 87 → 42 ms on FrankenPHP (×2.1), 46 on prefork; Symfony API 65 → 35 on prefork (×1.9) |
-| Smallest gain                               | **CodeIgniter**                          | API 70 → 61 ms at best (prefork), full-stack 175 → 136; full-stack Laravel 270 → 217 |
-| Lowest full-stack throughput                                     | **Laravel full-stack**                   | 6.3 journeys/s at best: it has no paging, so each list sends the whole table through Inertia |
+| Most journeys/s                             | **CakePHP API on FrankenPHP**            | 21.9; Gluo 21.1; on prefork CakePHP 19.9, Gluo 19.6                            |
+| Most journeys/s, FPM                        | **CakePHP API**                          | 18.3; Gluo 18.1, CodeIgniter API 16.3                                          |
+| Highest full-stack throughput (journeys/s)                       | **CakePHP**                              | 18.5 on FrankenPHP, 17.1 on prefork, 15.0 on FPM                               |
+| Lowest combined latency (7 steps)           | **Gluo**                                 | 23 ms on all three workers; CakePHP and Symfony APIs 28–35; with FPM, Gluo 38, CakePHP 47 |
+| Pages of 50 products                        | **Gluo**                                 | 0.9–1.1 ms; CakePHP and Symfony 1.4–1.9                                        |
+| Read one product                            | **Gluo**                                 | 0.4–0.6 ms; 0.9–1.1 for Symfony and CakePHP                                    |
+| Writes (edit + add)                         | **Gluo**                                 | 18 ms; CakePHP 20, Laravel 23, Symfony 24, CodeIgniter 28 (the APIs, the best of prefork and FrankenPHP) |
+| Least memory                                | **Gluo on FPM**                          | 39 MiB with nginx; 43 on FrankenPHP classic, 49 on FrankenPHP, 50 on prefork   |
+| Highest FPM/classic throughput without OPcache                | **Gluo**, among the FPM and classic runs | 11.5 journeys/s, 148 ms on FPM; the other APIs 4.8–8.9, 249–567 ms             |
+| Largest gain from staying booted            | **Laravel API, shared**                  | 80 → 39 ms on FrankenPHP (×2.1), 43 on prefork; Symfony API 68 → 32 on FrankenPHP (×2.1), 35 on prefork |
+| Smallest gain                               | **CodeIgniter**                          | API 65 → 50 ms at best (prefork), full-stack 167 → 137; full-stack Laravel 239 → 191 |
+| Lowest full-stack throughput                                     | **Laravel full-stack**                   | 6.6 journeys/s at best: it has no paging, so each list sends the whole table through Inertia |
 
-CakePHP's API and Gluo are level at the top (19.7 against 19.5 on FrankenPHP, 18.5 against 18.1 on
-prefork): CakePHP's login is faster (170 ms against 181 on FrankenPHP), and Gluo's 7 steps are faster
-(23 ms against 32). Symfony comes last among the APIs in
+CakePHP's API and Gluo are level at the top (21.9 against 21.1 on FrankenPHP, 19.9 against 19.6 on
+prefork): CakePHP's login is faster (154 ms against 164 on FrankenPHP), and Gluo's 7 steps are faster
+(23 ms against 28). Symfony comes last among the APIs in
 journeys/s only because its hasher uses cost 13, twice the work: its 7 steps are in the top group.
 
 ## Each server
@@ -101,13 +102,14 @@ journeys/s only because its hasher uses cost 13, twice the work: its 7 steps are
 **Strongest at: memory, and asking nothing.** One OPcache shared by all its children, and the
 application freed after every request.
 
-- **Measured, strong**: the least memory with nginx counted, 48–99 MiB; with nginx at 4 processes,
-  not this machine's 22, about 35–86 MiB. Only FrankenPHP classic reads less, 1–5 MiB, without nginx.
-  Steady: the slowest journey is 1.05–1.12 times the median journey duration (`p50`), the narrowest of the five.
-- **Measured, weak**: with FrankenPHP classic, the slowest 7 steps in 9 of 11 builds (the plain
+- **Measured, strong**: the least memory in all 11 builds, 39–91 MiB with nginx counted; with nginx
+  at 4 processes, not this machine's 12, about 32–84 MiB. FrankenPHP classic, without nginx, reads
+  0–5 MiB more. Steady: the slowest journey is 1.04–1.13 times the median journey duration (`p50`),
+  with FrankenPHP classic (1.03–1.11) the narrowest of the five.
+- **Measured, weak**: after FrankenPHP classic, the slowest 7 steps in 9 of 11 builds (the plain
   worker is slower with Laravel's new application per request), which is consistent with booting on
-  every request: Gluo's 7 steps take 42 ms against 23, Symfony's API 65 against 35. Without OPcache
-  its throughput falls to about 32–63 % of its OPcache-on value. FrankenPHP classic shows a similar
+  every request: Gluo's 7 steps take 38 ms against 23, Symfony's API 68 against 32. Without OPcache
+  its throughput falls to about 33–64 % of its OPcache-on value. FrankenPHP classic shows a similar
   drop; workers are less affected.
 - **Pros (judgment)**: decades in production, every framework runs on it unchanged, no state can
   cross requests, and a bad request cannot corrupt the next one.
@@ -123,16 +125,17 @@ a large part of the response time and you pay for that CPU.
 **Strongest at: FPM's model in one binary.** Caddy and PHP in one process, which runs the front
 controller on every request, as FPM does: no boot file, no worker.
 
-- **Measured, strong**: FPM's speed, ×1.01 its journeys/s at the median (1.00–1.04): its login is
-  2–4 % faster (its PHP build), and its 7 steps are about the same, ×0.97 (0.91–1.03). The lowest memory
-  reading in all 11 builds, 44–96 MiB, without nginx in it; with nginx estimated at 4 processes, FPM
-  is 7–11 MiB lower. Steady: the slowest journey is 1.07–1.21 × p50.
-- **Measured, weak**: without OPcache, throughput falls to about 31–63 % of its OPcache-on value.
-  Its 7 steps are up to 9 % slower than FPM's on Symfony (71 against 65 ms as an API, 118 against
-  108 full-stack) and 7 % on CodeIgniter's API; the cause was not measured.
+- **Measured, strong**: FPM's speed, ×1.04 its journeys/s at the median (0.97–1.06), all of it from
+  its login, 7–11 % faster (its PHP build; 2–4 % on full-stack CodeIgniter and Laravel). Memory close
+  to FPM's, 43–91 MiB, without nginx in it: 0–5 MiB more than FPM, 7–12 MiB more with nginx
+  estimated at 4 processes. Steady: the slowest journey is 1.03–1.11 × p50, the narrowest of the five.
+- **Measured, weak**: its 7 steps are slower than FPM's in every build, ×0.94 at the median
+  (0.87–0.97): most on CodeIgniter (74 against 65 ms as an API, 184 against 167 full-stack) and
+  full-stack Symfony (125 against 114); the cause was not measured. Without OPcache, throughput falls
+  to about 32–61 % of its OPcache-on value.
 - **The worker mode is FrankenPHP's gain**: on the same PHP build and server, the worker mode gives
-  ×1.13 journeys/s at the median (1.06–1.23) and a post-login speedup of 1.59× (classic time / worker time; range 1.21–2.08), with a shared
-  application, for ×1.17 the memory (1.14–1.44).
+  ×1.14 journeys/s at the median (1.07–1.24) and a post-login speedup of 1.75× (classic time / worker time; range 1.22–2.24), with a shared
+  application, for ×1.20 the memory (1.15–1.49).
 - **Pros (judgment)**: any application runs as on FPM, with no state crossing requests and no boot
   file. FrankenPHP's deployment: HTTPS, HTTP/2 and HTTP/3, one binary, no FastCGI.
 - **Cons (judgment)**: FrankenPHP's, below: a ZTS PHP in its own image, and a PHP fix that comes
@@ -146,18 +149,19 @@ step before its worker mode. **Avoid it** if you expect speed from it: it is FPM
 **Strongest at: speed and simplicity of deployment.** A web server and PHP in one binary, with no
 nginx and no extra hop.
 
-- **Measured, strong**: the highest observed journeys/s in all 11 builds, several of them
-  near-ties (prefork is level on full-stack CodeIgniter, 11.3 against 11.3, and about 3 % behind on
-  the Symfony and CodeIgniter APIs and full-stack Laravel, shared), the best 7 steps in 8 of 11 (not
-  CodeIgniter's two builds, and not the Symfony API, where its `edit` step varied between rounds),
-  and close to flat with OPcache off. Memory close to FPM's on the simple builds: Gluo 51 against
-  48 MiB, with nginx not included, so it serves static files in that figure too.
-- **Measured, weak**: Laravel with a new application per request costs twice FPM's memory (206 against
-  99 MiB, full-stack), the largest ratio of any build. Part of its lead is not the server: its PHP
-  build takes 5.6 % less time on bcrypt than the Alpine build the others use, and its login is
-  faster in every build (181 against 194 ms on Gluo, against prefork). Without nginx in its figure, its memory is not as
-  far from prefork's as it looks: an estimate with nginx at 4 processes puts prefork at 46 against
-  its 51 on Gluo, 60 against 60 on CodeIgniter's API and 94 against 102 on Laravel's.
+- **Measured, strong**: the highest observed journeys/s in 10 of 11 builds, some of them
+  near-ties (on full-stack CodeIgniter the plain worker is level, 11.4 against 11.4, with prefork at
+  11.3; prefork is under 2 % behind on the CodeIgniter API and full-stack Laravel, shared), the best
+  or level 7 steps in 8 of 11 (not CodeIgniter's two builds and full-stack Laravel, shared, where
+  prefork is faster), and close to flat with OPcache off. Memory close to prefork's: Gluo 49 against
+  50 MiB, with nginx not included, so it serves static files in that figure too.
+- **Measured, weak**: Laravel with a new application per request costs more than twice FPM's memory
+  (203 against 91 MiB, full-stack), the largest ratio of any build. Most of its lead is not the
+  server: its PHP build takes about 9 % less time on bcrypt than the Alpine build the others use, and
+  its login is faster in every build (164 against 179 ms on Gluo, against prefork), while its 7 steps
+  are level with prefork's. Without nginx in its figure, its memory is not as low as it looks: an
+  estimate with nginx at 4 processes puts prefork at 44 against its 49 on Gluo, 56 against 59 on
+  CodeIgniter's API and 92 against 102 on Laravel's.
 - **Pros (judgment)**: an official Laravel integration through Octane, HTTP/2, HTTP/3 and HTTPS built
   in, one binary to ship, and an active project.
 - **Cons (judgment)**: it requires a ZTS PHP, so its own image or build, and C extensions must be
@@ -174,22 +178,22 @@ you depend on an extension that is not thread-safe, or your PHP image is fixed.
 **Strongest at: a worker's speed with what you already run.** The plain PHP CLI, NTS, from a
 distribution package or any image, behind any proxy, close to FrankenPHP in speed and memory.
 
-- **Measured, strong**: 8 % more journeys/s and 22 % less post-login time than FPM at the median across builds;
-  the largest post-login reduction is about 47 %.
-  The 7 steps are ahead of FrankenPHP on CodeIgniter's API (61 against 62), full-stack CodeIgniter
-  (136 against 140) and the Symfony API (35 against 43, FrankenPHP's `edit` step), 3–5 ms behind on
-  Gluo, the CakePHP API and both shared Laravel builds (7 to 10 requests, so under 1 ms each), 8 ms
-  on full-stack Symfony, and 20 ms on full-stack CakePHP, the largest gap with a shared application
-  (its `edit` step, 26 against 17 ms, in the run with the widest spread, 11 %). It uses about 38–52 %
-  less container memory than the plain worker (Gluo 108 → 59 MiB, Laravel API 221 → 107 MiB),
-  with throughput within the observed noise for shared-application builds. With OPcache off and a shared application, its journeys/s stay within 6 % of OPcache on,
-  and its memory stays near FPM's on some builds (Gluo 63 against 59 MiB).
-- **Measured, weak**: behind FrankenPHP in journeys/s: under 4 % on CodeIgniter, the Symfony API and
-  full-stack Laravel, shared, 6–8 % on Gluo, the CakePHP API, the shared Laravel API and full-stack
-  Symfony, 12 % on full-stack CakePHP, and 8–10 % with Laravel's new application per request.
-  More memory than FPM, ×1.23 to ×1.85, because the booted application's memory gets unshared as
+- **Measured, strong**: 10 % more journeys/s and 31 % less post-login time than FPM at the median across builds;
+  the largest post-login reduction is about 50 %.
+  The 7 steps are ahead of FrankenPHP on CodeIgniter's API (50 against 61), full-stack CodeIgniter
+  (137 against 148) and full-stack Laravel, shared (191 against 195), level on Gluo (23) and
+  full-stack Symfony (58), and 2–4 ms behind on the Symfony and CakePHP APIs, the shared Laravel API
+  and full-stack CakePHP (7 to 10 requests, so under 0.5 ms each). It uses about 40–54 %
+  less container memory than the plain worker (Gluo 99 → 50 MiB, Laravel API 213 → 99 MiB),
+  with throughput within the observed noise for shared-application builds. With OPcache off and a shared application, its journeys/s stay within 2 % of OPcache on,
+  and its memory stays near FPM's on some builds (Gluo 54 against 50 MiB).
+- **Measured, weak**: behind FrankenPHP in journeys/s: under 2 % on CodeIgniter and full-stack
+  Laravel, shared, 8–10 % on Gluo, the Symfony, CakePHP and shared Laravel APIs, and full-stack
+  Symfony and CakePHP, and 7–12 % with Laravel's new application per request. Where its 7 steps are
+  level, that gap is the login, FrankenPHP's faster bcrypt (179 against 164 ms on Gluo).
+  More memory than FPM, ×1.25 to ×1.91, because the booted application's memory gets unshared as
   PHP's reference counts touch it. With a shared application, Symfony and CakePHP lose the most
-  (CakePHP's API: 96 against 56 MiB).
+  (CakePHP's API: 89 against 47 MiB).
 - **Pros (judgment)**: no change to PHP, the SAPI or FPM. Works with any HTTP proxy, as a sidecar or
   in the same container. A replacement worker is a new fork, so it needs no boot. A worker past its
   timeout is killed, and the other requests go on. PHP stays in separate processes, so a crash takes
@@ -216,9 +220,9 @@ itself.
 
 - **Measured, strong**: the same speed as prefork in the shared-application builds, within the noise.
   With OPcache off it barely loses speed.
-- **Measured, weak**: the most memory in all 11 builds, ×1.99 to ×3.09 FPM's, since each worker
-  keeps its own OPcache and application. The worst with Laravel's new application per request: 10.6
-  journeys/s against 12.9 on prefork, and the slowest journey at 2.55 × p50, which fits every `-max-requests` being a cold boot.
+- **Measured, weak**: the most memory in all 11 builds, ×2.19 to ×3.43 FPM's, since each worker
+  keeps its own OPcache and application. The worst with Laravel's new application per request: 11.6
+  journeys/s against 14.0 on prefork, and the slowest journey at 2.35 × p50, which fits every `-max-requests` being a cold boot.
 - **Pros (judgment)**: needs no `pcntl`, so it is the mode for a PHP build without it. Boot-time
   connections are safe. There is no master to lose. It suits PHP run through another command, as
   `docker run`.
@@ -256,17 +260,17 @@ its memory is the lowest only because nginx is not in its figure.
 OPcache on; four PHP workers. Memory is the end-of-run container reading, including nginx for
 PHP-FPM and WarmPHP. Lower times and memory are better; higher throughput is better.
 
-| Server             | Throughput (journeys/s ↑) | Post-login time (ms ↓) | Container memory (MiB ↓) |
-|--------------------|-----------:|--------:|-------:|
-| PHP-FPM + nginx |       16.8 |      42 |     48 |
-| FrankenPHP classic |       17.3 |      43 | **44** |
-| WarmPHP worker + nginx |       18.2 |      27 |    108 |
-| WarmPHP prefork + nginx |       18.1 |      26 |     59 |
-| FrankenPHP worker |   **19.5** |  **23** |     51 |
+| Server | Throughput (journeys/s ↑) | Post-login time (ms ↓) | Container memory (MiB ↓) |
+|---|---:|---:|---:|
+| PHP-FPM + nginx | 18.1 | 38 | **39** |
+| FrankenPHP classic | 19.1 | 40 | 43 |
+| WarmPHP worker + nginx | 19.6 | **23** | 99 |
+| WarmPHP prefork + nginx | 19.6 | **23** | 50 |
+| FrankenPHP worker | **21.1** | **23** | 49 |
 
 The fastest 7 steps and the least memory on every server; in journeys/s, CakePHP's API is level
-(19.7 against 19.5), with a faster login. The workers' lead over FPM, 15–19 ms in 7 steps, is consistent with avoiding the repeated boot.
-Prefork is 3 ms behind FrankenPHP in those 7 steps: most of the difference in journeys/s is the login.
+(21.9 against 21.1), with a faster login. The workers' lead over FPM, 15 ms in 7 steps, is consistent with avoiding the repeated boot.
+Prefork is level with FrankenPHP in those 7 steps (23 ms): the difference in journeys/s is the login.
 
 ### Symfony
 
@@ -277,27 +281,27 @@ PHP-FPM and WarmPHP. Lower times and memory are better; higher throughput is bet
 
 | Server | Throughput (journeys/s ↑) | Post-login time (ms ↓) | Container memory (MiB ↓) |
 |---|---:|---:|---:|
-| PHP-FPM + nginx | 9.3 | 65 | 60 |
-| FrankenPHP classic | 9.4 | 71 | **59** |
-| WarmPHP worker + nginx | 10.1 | **35** | 161 |
-| WarmPHP prefork + nginx | 10.1 | **35** | 85 |
-| FrankenPHP worker | **10.4** | 43 | 67 |
+| PHP-FPM + nginx | 9.6 | 68 | **53** |
+| FrankenPHP classic | 10.2 | 71 | 56 |
+| WarmPHP worker + nginx | 10.8 | 33 | 155 |
+| WarmPHP prefork + nginx | 10.8 | 35 | 79 |
+| FrankenPHP worker | **11.8** | **32** | 69 |
 
 **Full-stack — OPcache on, four PHP workers.**
 
 | Server | Throughput (journeys/s ↑) | Post-login time (ms ↓) | Container memory (MiB ↓) |
 |---|---:|---:|---:|
-| PHP-FPM + nginx | 8.1 | 108 | 67 |
-| FrankenPHP classic | 8.2 | 118 | **66** |
-| WarmPHP worker + nginx | 9.2 | 65 | 208 |
-| WarmPHP prefork + nginx | 9.2 | 65 | 118 |
-| FrankenPHP worker | **9.8** | **57** | 82 |
+| PHP-FPM + nginx | 8.3 | 114 | **59** |
+| FrankenPHP classic | 8.7 | 125 | 64 |
+| WarmPHP worker + nginx | 9.9 | 60 | 200 |
+| WarmPHP prefork + nginx | 10.0 | **58** | 112 |
+| FrankenPHP worker | **10.8** | **58** | 83 |
 
 
 One of the clearest gains from staying booted: about half the time on any worker. Its low journeys/s come from
-bcrypt at cost 13, which hides this. FrankenPHP's 43 ms as an API is its `edit` step, which took 11,
-23 and 26 ms in the three rounds; without OPcache it reads 31. Worst on FPM without OPcache after
-Laravel: 449 ms in 7 steps, as an API.
+bcrypt at cost 13, which hides this, and FrankenPHP's faster bcrypt shows most here: 11.8 journeys/s
+against 10.8 on prefork as an API, with 7 steps 3 ms apart. Worst on FPM without OPcache after
+Laravel: 414 ms in 7 steps, as an API.
 
 ### CakePHP
 
@@ -308,27 +312,26 @@ PHP-FPM and WarmPHP. Lower times and memory are better; higher throughput is bet
 
 | Server | Throughput (journeys/s ↑) | Post-login time (ms ↓) | Container memory (MiB ↓) |
 |---|---:|---:|---:|
-| PHP-FPM + nginx | 17.1 | 53 | 56 |
-| FrankenPHP classic | 17.8 | 52 | **51** |
-| WarmPHP worker + nginx | 18.5 | 36 | 161 |
-| WarmPHP prefork + nginx | 18.5 | 37 | 96 |
-| FrankenPHP worker | **19.7** | **32** | 62 |
+| PHP-FPM + nginx | 18.3 | 47 | **47** |
+| FrankenPHP classic | 19.2 | 50 | 50 |
+| WarmPHP worker + nginx | 20.0 | 30 | 152 |
+| WarmPHP prefork + nginx | 19.9 | 30 | 89 |
+| FrankenPHP worker | **21.9** | **28** | 59 |
 
 **Full-stack — OPcache on, four PHP workers.**
 
 | Server | Throughput (journeys/s ↑) | Post-login time (ms ↓) | Container memory (MiB ↓) |
 |---|---:|---:|---:|
-| PHP-FPM + nginx | 13.9 | 96 | 61 |
-| FrankenPHP classic | 14.2 | 98 | **56** |
-| WarmPHP worker + nginx | 15.0 | 77 | 173 |
-| WarmPHP prefork + nginx | 14.6 | 86 | 109 |
-| FrankenPHP worker | **16.4** | **66** | 65 |
+| PHP-FPM + nginx | 15.0 | 85 | **53** |
+| FrankenPHP classic | 15.7 | 88 | 54 |
+| WarmPHP worker + nginx | 17.0 | 59 | 163 |
+| WarmPHP prefork + nginx | 17.1 | 59 | 98 |
+| FrankenPHP worker | **18.5** | **56** | 65 |
 
 
 CakePHP has the highest observed API and full-stack throughput. FrankenPHP worker recorded
-12 % more full-stack journeys/s than WarmPHP prefork and used 34–44 MiB less container memory.
-The full-stack prefork row also had the widest throughput spread between rounds (11 %), so
-the size of that speed advantage needs a longer run to establish. With Symfony, this is prefork's worst memory
+8.5 % more full-stack journeys/s than WarmPHP prefork, with 7 steps 3 ms apart (56 against 59), and
+used 33 MiB less container memory (65 against 98). With Symfony, this is prefork's worst memory
 result against FPM among the shared-application builds.
 
 ### CodeIgniter
@@ -340,24 +343,25 @@ PHP-FPM and WarmPHP. Lower times and memory are better; higher throughput is bet
 
 | Server | Throughput (journeys/s ↑) | Post-login time (ms ↓) | Container memory (MiB ↓) |
 |---|---:|---:|---:|
-| PHP-FPM + nginx | 15.7 | 70 | 56 |
-| FrankenPHP classic | 15.8 | 75 | **51** |
-| WarmPHP worker + nginx | 16.2 | 63 | 127 |
-| WarmPHP prefork + nginx | 16.3 | **61** | 72 |
-| FrankenPHP worker | **16.8** | 62 | 60 |
+| PHP-FPM + nginx | 16.3 | 65 | **47** |
+| FrankenPHP classic | 17.0 | 74 | 50 |
+| WarmPHP worker + nginx | 17.0 | 56 | 118 |
+| WarmPHP prefork + nginx | 18.0 | **50** | 62 |
+| FrankenPHP worker | **18.3** | 61 | 59 |
 
 **Full-stack — OPcache on, four PHP workers.**
 
 | Server | Throughput (journeys/s ↑) | Post-login time (ms ↓) | Container memory (MiB ↓) |
 |---|---:|---:|---:|
-| PHP-FPM + nginx | 9.9 | 175 | 70 |
-| FrankenPHP classic | 9.9 | 180 | **68** |
-| WarmPHP worker + nginx | 11.0 | 141 | 149 |
-| WarmPHP prefork + nginx | **11.3** | **136** | 89 |
-| FrankenPHP worker | **11.3** | 140 | 79 |
+| PHP-FPM + nginx | 10.4 | 167 | **64** |
+| FrankenPHP classic | 10.1 | 184 | 66 |
+| WarmPHP worker + nginx | **11.4** | 138 | 140 |
+| WarmPHP prefork + nginx | 11.3 | **137** | 80 |
+| FrankenPHP worker | **11.4** | 148 | 76 |
 
 
-The smallest gain, and all the workers are tied. Most of its work happens on every request, and it
+The smallest gain, and the workers are level in journeys/s; prefork has the fastest 7 steps (50 ms
+against 61 on FrankenPHP as an API, 137 against 148 full-stack). Most of its work happens on every request, and it
 runs in `development`, as configured, with the debug toolbar writing a file per request. FPM with
 OPcache is a sound choice here, unless the application is on `production` and measures otherwise.
 
@@ -373,34 +377,34 @@ keeps one, with the resets of [`compat/laravel-shared.php`](https://github.com/b
 
 | Server | Throughput (journeys/s ↑) | Post-login time (ms ↓) | Container memory (MiB ↓) |
 |---|---:|---:|---:|
-| PHP-FPM + nginx | 13.2 | 87 | 73 |
-| FrankenPHP classic | 13.6 | 87 | **71** |
-| new app: WarmPHP worker + nginx | 10.6 | 137 | 146 |
-| new app: WarmPHP prefork + nginx | 12.9 | 94 | 104 |
-| new app: FrankenPHP worker | 14.2 | 78 | 108 |
-| shared: WarmPHP worker + nginx | 15.6 | 47 | 221 |
-| shared: WarmPHP prefork + nginx | 15.7 | 46 | 107 |
-| shared: FrankenPHP worker | **16.7** | **42** | 102 |
+| PHP-FPM + nginx | 14.4 | 80 | **65** |
+| FrankenPHP classic | 15.0 | 82 | 69 |
+| new app: WarmPHP worker + nginx | 11.6 | 137 | 224 |
+| new app: WarmPHP prefork + nginx | 14.0 | 85 | 95 |
+| new app: FrankenPHP worker | 15.6 | 71 | 107 |
+| shared: WarmPHP worker + nginx | 17.0 | 42 | 213 |
+| shared: WarmPHP prefork + nginx | 16.8 | 43 | 99 |
+| shared: FrankenPHP worker | **18.3** | **39** | 102 |
 
 **Full-stack — OPcache on, four PHP workers.**
 
 | Server | Throughput (journeys/s ↑) | Post-login time (ms ↓) | Container memory (MiB ↓) |
 |---|---:|---:|---:|
-| PHP-FPM + nginx | 5.6 | 270 | 99 |
-| FrankenPHP classic | 5.6 | 279 | **96** |
-| new app: WarmPHP worker + nginx | 4.7 | 360 | 244 |
-| new app: WarmPHP prefork + nginx | 5.4 | 294 | 182 |
-| new app: FrankenPHP worker | 5.8 | 259 | 206 |
-| shared: WarmPHP worker + nginx | 6.1 | 226 | 259 |
-| shared: WarmPHP prefork + nginx | 6.1 | 220 | 137 |
-| shared: FrankenPHP worker | **6.3** | **217** | 134 |
+| PHP-FPM + nginx | 5.9 | 239 | **91** |
+| FrankenPHP classic | 5.9 | 254 | **91** |
+| new app: WarmPHP worker + nginx | 5.1 | 319 | 301 |
+| new app: WarmPHP prefork + nginx | 5.7 | 256 | 172 |
+| new app: FrankenPHP worker | 6.1 | 236 | 203 |
+| shared: WarmPHP worker + nginx | 6.5 | 192 | 254 |
+| shared: WarmPHP prefork + nginx | 6.5 | **191** | 132 |
+| shared: FrankenPHP worker | **6.6** | 195 | 134 |
 
 
-- **A new application per request gains little**: at best 8 % over FPM's journeys/s, with more memory,
-  and the plain worker is slower than FPM.
-- **Shared halves the API's 7 steps** (87 → 42–47 ms), and its journeys/s go from 13.2 to 15.6–16.7;
-  prefork is close to FrankenPHP on memory.
-- **As a full application, the gain is small** (270 → 217–226 ms): the time goes to Inertia sending the
+- **A new application per request gains little**: at best 8 % over FPM's journeys/s, with more memory;
+  prefork is level with FPM, and the plain worker is slower.
+- **Shared halves the API's 7 steps** (80 → 39–43 ms), and its journeys/s go from 14.4 to 16.8–18.3;
+  prefork is close to FrankenPHP on memory (99 against 102 MiB).
+- **As a full application, the gain is small** (239 → 191–195 ms): the time goes to Inertia sending the
   whole table on every list, not to the boot, and the build is in `local`, with Inertia's DevTools
   recording each request.
 - **The shared mode resets what the application in this benchmark needs**: session, authentication,
@@ -410,16 +414,16 @@ keeps one, with the resets of [`compat/laravel-shared.php`](https://github.com/b
 ## OPcache on a worker
 
 Once booted, a worker has already compiled its code, so OPcache changes little with a shared
-application: within 6 % in journeys/s, and mostly within 2 %. The exception is rebuilding the
-application per request, as `compat/laravel-fresh.php` does, where it costs 9 to 14 % of the
+application: within 4 % in journeys/s, and mostly within 2 %. The exception is rebuilding the
+application per request, as `compat/laravel-fresh.php` does, where it costs 9 to 15 % of the
 journeys/s on prefork and FrankenPHP. FPM and FrankenPHP classic, which boot on every request, retain
-about 31–63 % of their OPcache-on throughput when it is disabled.
+about 32–64 % of their OPcache-on throughput when it is disabled.
 
 | Group                                | Throughput (journeys/s ↑), OPcache on → off                                                                   |
 |--------------------------------------|------------------------------------------------------------------------------------------------|
-| APIs and Gluo, shared application    | Within 2 % on every worker                                                                     |
-| Full-stack, shared application       | Within 2 %, except CodeIgniter on prefork and FrankenPHP (11.3 → 10.7, −6 %; 11.3 → 10.9, −4 %) |
-| Laravel, new application per request | API: prefork 12.9 → 11.1 (−14 %), FrankenPHP 14.2 → 12.4 (−12 %); full-stack: 5.4 → 4.9, 5.8 → 5.2 (−9 %, −10 %). The plain worker reads 4–6 % more without it (10.6 → 11.3, 4.7 → 4.9) |
+| APIs and Gluo, shared application    | Within 2 %, except the CodeIgniter API on FrankenPHP (18.3 → 17.5, −4 %)                       |
+| Full-stack, shared application       | Within 2 % on prefork; up to 4 % on the plain worker and FrankenPHP (CodeIgniter 11.4 → 10.9 and 11.4 → 11.0, CakePHP −3 %) |
+| Laravel, new application per request | API: prefork 14.0 → 12.0 (−15 %), FrankenPHP 15.6 → 13.6 (−13 %); full-stack: 5.7 → 5.2, 6.1 → 5.5 (−9 %, −10 %). The plain worker reads 3–5 % more without it (11.6 → 12.2, 5.1 → 5.2) |
 
 Initial startup is excluded through warm-up. Worker recycling during the measured workload is
 included: `-max-requests 30` in the Laravel new-application builds, the only ones that set it. Keep
@@ -430,7 +434,7 @@ replaced, and the other builds do not measure that.
 
 Memory is one `docker stats` reading at the end of a run, not a peak or a steady state. FPM, worker
 and prefork carry nginx in their figure, and FrankenPHP does not. `worker_processes auto`
-starts 22 processes on this machine, 18.6 MiB; on a 4-core server it would be 6.3 MiB. An estimate,
+starts 12 processes on this machine, 11.2 MiB; with 4 it would be 4.6 MiB. An estimate,
 subtracting the difference from the measured figures, as nginx was measured idle:
 
 **Estimated container memory (MiB; lower is better), OPcache on, four PHP workers.**
@@ -438,15 +442,15 @@ These are adjusted estimates for four nginx processes, not measurements on a fou
 
 | Build                      | PHP-FPM + nginx | FrankenPHP classic | WarmPHP worker + nginx | WarmPHP prefork + nginx | FrankenPHP worker |
 |----------------------------|----:|-------------------:|-------:|--------:|-----------:|
-| Gluo                       |  35 |                 44 |     96 |      46 |         51 |
-| Symfony API                |  48 |                 59 |    149 |      73 |         67 |
-| CakePHP API                |  43 |                 51 |    149 |      84 |         62 |
-| CodeIgniter API            |  44 |                 51 |    114 |      60 |         60 |
-| Laravel API, shared        |  61 |                 71 |    209 |      94 |        102 |
-| Symfony full-stack         |  55 |                 66 |    196 |     106 |         82 |
-| CakePHP full-stack         |  49 |                 56 |    160 |      97 |         65 |
-| CodeIgniter full-stack     |  58 |                 68 |    137 |      77 |         79 |
-| Laravel full-stack, shared |  86 |                 96 |    247 |     125 |        134 |
+| Gluo                       | 32 | 43 | 92 | 44 | 49 |
+| Symfony API                | 46 | 56 | 148 | 72 | 69 |
+| CakePHP API                | 40 | 50 | 145 | 83 | 59 |
+| CodeIgniter API            | 41 | 50 | 111 | 56 | 59 |
+| Laravel API, shared        | 59 | 69 | 206 | 92 | 102 |
+| Symfony full-stack         | 53 | 64 | 193 | 105 | 83 |
+| CakePHP full-stack         | 47 | 54 | 157 | 92 | 65 |
+| CodeIgniter full-stack     | 57 | 66 | 133 | 73 | 76 |
+| Laravel full-stack, shared | 84 | 91 | 247 | 125 | 134 |
 
 So FPM stays the lowest even in this estimate, and FrankenPHP classic, with no nginx to subtract,
 is second. Between prefork and FrankenPHP the table is only
@@ -458,10 +462,11 @@ with more workers, for all of them; the benchmark only ran 4.
 - **One machine, 4 clients and 4 PHP workers.** It does not show what happens above the workers'
   capacity, or with hundreds of connections.
 - **The frameworks are as configured**: CodeIgniter in `development`, Laravel in `local`.
-- **The runtime is not a neutral comparison**: FPM and the gateway run on Alpine's NTS PHP 8.5.12,
-  FrankenPHP on Debian's ZTS 8.5.11. FrankenPHP's build is faster at bcrypt and
+- **The runtime is not a neutral comparison**: FPM and the gateway run on Alpine's NTS PHP 8.5.13,
+  FrankenPHP on Debian's ZTS 8.5.14. FrankenPHP's build is faster at bcrypt and
   md5, the other at a plain PHP loop: see [the CPU comparison](benchmark.md#how-each-server-runs).
-  FrankenPHP classic shows the effect on this journey: its login is 2–4 % faster than FPM's.
+  FrankenPHP classic shows the effect on this journey: its login is 7–11 % faster than FPM's (2–4 %
+  on full-stack CodeIgniter and Laravel).
 - **No crash, leak or long-running test.** `-max-requests`, a worker replacing after a fatal error and
   timeouts are covered by the gateway's tests, not measured under load. Nothing here ran for days.
 - **Static files were not part of it**: the journey skips the SPA's pages, so nginx's and Caddy's
