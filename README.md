@@ -154,7 +154,7 @@ return static fn() => $app->handle();  // every request
 | Situation                                                                 | Use                                   | Why                                                                  |
 |---------------------------------------------------------------------------|---------------------------------------|----------------------------------------------------------------------|
 | A framework of [`compat/`](https://github.com/byjg/warmphp/tree/master/compat) (`-framework`), or an entry that returns a callable | `-mode worker`                 | The default: boots once per worker, no `pcntl` needed                |
-| The same in production, when memory counts or there are many workers      | `-mode prefork`                       | One boot, shared OPcache and memory (Gluo, 4 workers: 50 MiB prefork vs 99 MiB worker, lower is better; [measurement scope](docs/benchmark.md#memory-mib-lower-is-better)) |
+| The same in production, when memory counts or there are many workers      | `-mode prefork`                       | One boot, shared OPcache and memory (Gluo, 4 workers: 51 MiB prefork vs 98 MiB worker, lower is better; [measurement scope](docs/benchmark.md#memory-mib-lower-is-better)) |
 | A PHP without `pcntl` and `posix` (Docker's `php:*-cli`, Fedora without `php-process`) | `-mode worker`             | `prefork` needs them                                                 |
 | Development, editing the code                                             | `-mode worker -watch` (or `legacy -watch`) | The next request after a save runs the new code; not with `prefork` |
 | An application that only has a front controller, and is not rewritten yet | `-mode legacy`                        | Runs it as it is; read the rules below first                         |
@@ -398,7 +398,7 @@ CLI gives it its own OPcache. With `-mode prefork`, one master process boots the
 the workers with `pcntl_fork()`, as PHP-FPM forks its children: they share the master's OPcache, and
 its memory until they write to it. In the [benchmark](docs/benchmark.md#memory-mib-lower-is-better),
 with OPcache on and four PHP workers, Gluo's end-of-run container memory (including nginx) falls
-from 99 MiB in worker mode to 50 MiB in prefork mode, about 50 % less. This is not a peak measurement.
+from 98 MiB in worker mode to 51 MiB in prefork mode, about 49 % less. This is not a peak measurement.
 
 - Each forked worker connects to a Unix socket the gateway listens on, in `-upload-dir` (PHP must
   see it), and speaks the same protocol there. It waits on it for its next request with no time
