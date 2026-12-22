@@ -1,0 +1,26 @@
+recorded       2026-12-22T10:44:24-05:00
+cpu            AMD Ryzen 5 7640HS w/ Radeon 760M Graphics, 12 CPUs
+memory         29 GiB
+kernel         Linux 7.3.0-15-generic
+governor       performance performance
+docker         29.10.2
+go             go1.27.1 linux/amd64
+image          byjg/php:8.5-fpm-nginx sha256:5b0aa2339d27cb959a7e32b7b64e89edbb9442a8c24802020b6d7bfd281bd2de byjg/php@sha256:5b0aa2339d27cb959a7e32b7b64e89edbb9442a8c24802020b6d7bfd281bd2de
+image          mysql:8.4 sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378 mysql@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378
+image          warmphp-bench-frankenphp, a local build: layers sha256 85c12d43f0bd864b, config sha256 ce7d824939fd9051, Dockerfile sha256 ac0e8805674a9ad9, FROM dunglas/frankenphp:1-php8.5
+php            8.5.13 NTS, nginx 1.30.7
+frankenphp     FrankenPHP v1.14.2 PHP 8.5.14 Caddy v2.11.9 h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE=
+repository     warmphp 335dd0282cf6a7665d376308ea3ebb8cee928d62, 15 files changed from it, diff sha256 f52833fcf3b3b888
+repository     gluo-framework-comparison a66245cda787d23b8846bd96826bd02df97d4d17, 16 files changed from it, diff sha256 00c828080a3092ec
+composer.lock  50f177898985b903bb2bc00c493a380ed0f875ed26533617bdab9794aa7b9c0a  frameworks/gluo/composer.lock
+composer.lock  59f6911d3d04ac82fea22bc162c6693b63fbabb85db83875c93c91a1c6c51de5  frameworks/api/cakephp/composer.lock
+composer.lock  91676d9b40ab89ced4d6fef1f303bc660e524bb970c699dac8dda515e19afc43  frameworks/api/codeigniter/composer.lock
+composer.lock  bad57cf85297d78c47cc57db8afc857d1ff459ef20e10045c01828b12c27612d  frameworks/api/laravel/composer.lock
+composer.lock  217e25eee10bd5e0e736489aed92b1200eb98c17b2d29e254072d2b85b60e140  frameworks/api/symfony/composer.lock
+composer.lock  64fa93be0d1b5440e50e051e93b861671cd0f6b1368f254ddff39e11d52833ac  frameworks/fullstack/cakephp/composer.lock
+composer.lock  7aeef91909d0d555760c7702c9361c7e5e34194a79727f212ae3c6215f3e060b  frameworks/fullstack/codeigniter/composer.lock
+composer.lock  f540d6fa18e7c0c4c009e521579e88cdaa5e12867d24bf06e439b718c7809782  frameworks/fullstack/laravel/composer.lock
+composer.lock  0d6288b9cee38dfbf129dde6c56ef00ae5596935200992bf1e6a33231ff6737d  frameworks/fullstack/symfony/composer.lock
+composer.lock  727a0bedee1166869b9c96b612f6a15a31cdea4d8dc2a5be7cee96e5f82f15ff  frameworks/fullstack/symfony-official/composer.lock
+setting        BENCH_CLIENTS=4
+setting        BENCH_JOURNEYS=100

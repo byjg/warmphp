@@ -10,3 +10,6 @@ examples/restserver/composer.lock
 
 # GoReleaser output
 dist/
+
+# The output of benchmark/run.sh
+benchmark/logs/

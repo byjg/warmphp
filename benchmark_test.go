@@ -751,7 +751,9 @@ func benchMemory(t *testing.T, name string) string {
 func TestBenchmark(t *testing.T) {
 	journeys, _ := strconv.Atoi(cmpOr(os.Getenv("BENCH_JOURNEYS"), "3000"))
 	clients, _ := strconv.Atoi(cmpOr(os.Getenv("BENCH_CLIENTS"), "4"))
-	laravelEnv := []string{"DB_HOST=127.0.0.1", "DB_PORT=3307", "CACHE_STORE=array"}
+	// SESSION_LOTTERY=0: no sweep of expired sessions on 2 % of the requests. With concurrent clients
+	// two sweeps can deadlock in MySQL, and the request that ran one fails with a 500
+	laravelEnv := []string{"DB_HOST=127.0.0.1", "DB_PORT=3307", "CACHE_STORE=array", "SESSION_LOTTERY=0"}
 	// The API builds run with the settings of their full-stack siblings (their .env has the database)
 	apiLaravelEnv := []string{"CACHE_STORE=array"}
 	servers := strings.Split(cmpOr(os.Getenv("BENCH_SERVERS"), "fpm,frankenphp-classic,worker,prefork,frankenphp"), ",")
@@ -771,8 +773,11 @@ func TestBenchmark(t *testing.T) {
 	// The debug toolbar writes a file per request in development: the folder must not grow run after run
 	codeigniterReseed := "php spark migrate:refresh --all -f && php spark db:seed ProductSeeder && " +
 		"find writable/debugbar -name 'debugbar_*' -delete && find writable/session -name 'ci_session*' -delete"
-	// Not fixtures:load --purge-with-truncate: in MySQL, TRUNCATE ends Doctrine's transaction
-	symfonyReseed := "php bin/console doctrine:schema:drop --force --full-database -q && " +
+	// Not fixtures:load --purge-with-truncate: in MySQL, TRUNCATE ends Doctrine's transaction. The
+	// servers run prod without debug, whose cached container is never checked against vendor/: it is
+	// rebuilt, or a composer update leaves a container that no longer matches the code
+	symfonyReseed := "php bin/console cache:clear --env=prod --no-debug -q && " +
+		"php bin/console doctrine:schema:drop --force --full-database -q && " +
 		"php bin/console doctrine:migrations:migrate -n -q && php bin/console doctrine:fixtures:load -n -q"
 	// Inertia's DevTools rewrites an index of every entry on each request, under a lock: the cost
 	// grows with the folder, and its 24h expiry makes it fall in the middle of a run
@@ -840,26 +845,31 @@ func TestBenchmark(t *testing.T) {
 			listPages: apiPages, reseed: laravelReseed, db: [3]string{"mysql", "laravel", "products"}},
 	}
 
-	out := filepath.Join("benchmark", "results.tsv")
-	_ = os.MkdirAll("benchmark", 0o755)
-	if _, err := os.Stat(out); errors.Is(err, os.ErrNotExist) || os.Getenv("BENCH_ONLY") == "" {
-		header := append(append([]string{"suite", "target", "server", "opcache", "journeys", "errors", "journeys/s", "p50", "p99", "memory", "cpu", "steal"},
-			benchSteps...), "first error")
-		_ = os.WriteFile(out, []byte(strings.Join(header, "\t")+"\n"), 0o644)
-	}
-	write := func(line string) {
-		f, err := os.OpenFile(out, os.O_APPEND|os.O_WRONLY, 0o644)
-		if err == nil {
-			_, _ = f.WriteString(line + "\n")
-			f.Close()
+	opcacheLabel := map[string]string{"1": "on", "0": "off"}
+	// The servers that run the front controller have one Laravel row per suite: an application per request
+	row := func(target benchTarget, server, label string) []string {
+		name := target.name
+		if server == "fpm" || server == "frankenphp-classic" {
+			name = strings.TrimSuffix(name, "-fresh")
 		}
+		return []string{cmpOr(target.suite, "both"), name, server, label}
 	}
 
+	// Every run to make is planned before the first one starts. BENCH_ONLY and BENCH_SUITE select the
+	// targets; BENCH_TARGET and BENCH_TARGET_SUITE narrow them again, the same way: rounds.sh runs one
+	// build at a time with them, and leaves BENCH_ONLY and BENCH_SUITE as they were given
+	pick := func(target benchTarget, only, suite string) bool {
+		return (only == "" || strings.Contains(target.name, only)) && (suite == "" || target.suite == "" || target.suite == suite)
+	}
+	type benchRun struct{ server, opcache string }
+	type benchPlan struct {
+		target benchTarget
+		root   string
+		runs   []benchRun
+	}
+	var plans []benchPlan
 	for _, target := range targets {
-		if only := os.Getenv("BENCH_ONLY"); only != "" && !strings.Contains(target.name, only) {
-			continue
-		}
-		if suite := os.Getenv("BENCH_SUITE"); suite != "" && target.suite != "" && target.suite != suite {
+		if !pick(target, os.Getenv("BENCH_ONLY"), os.Getenv("BENCH_SUITE")) || !pick(target, os.Getenv("BENCH_TARGET"), os.Getenv("BENCH_TARGET_SUITE")) {
 			continue
 		}
 		root := filepath.Join(compatDir(t), target.project)
@@ -869,8 +879,6 @@ func TestBenchmark(t *testing.T) {
 				continue
 			}
 		}
-		// In a random order: the first run after the database starts should not always be the same server
-		type benchRun struct{ server, opcache string }
 		var runs []benchRun
 		for _, opcache := range []string{"1", "0"} {
 			for _, server := range servers {
@@ -880,15 +888,60 @@ func TestBenchmark(t *testing.T) {
 				}
 			}
 		}
+		// In a random order: the first run after the database starts should not always be the same server
 		rand.Shuffle(len(runs), func(i, j int) { runs[i], runs[j] = runs[j], runs[i] })
+		plans = append(plans, benchPlan{target, root, runs})
+	}
+	// BENCH_PLAN=<file> writes the plan, a row per run, and runs nothing: median.py checks each round
+	// against it, so a run that never wrote its row, or a target the run never reached, is missed
+	if path := os.Getenv("BENCH_PLAN"); path != "" {
+		lines := []string{"suite\ttarget\tserver\topcache"}
+		for _, p := range plans {
+			for _, run := range p.runs {
+				lines = append(lines, strings.Join(row(p.target, run.server, opcacheLabel[run.opcache]), "\t"))
+			}
+		}
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	// A row that cannot be written fails the run: the results must not miss a run silently. A run of
+	// some targets (BENCH_ONLY or BENCH_TARGET) adds its rows to the results there are
+	out := filepath.Join("benchmark", "results.tsv")
+	if err := os.MkdirAll("benchmark", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(out); errors.Is(err, os.ErrNotExist) || os.Getenv("BENCH_ONLY") == "" && os.Getenv("BENCH_TARGET") == "" {
+		header := append(append([]string{"suite", "target", "server", "opcache", "journeys", "errors", "journeys/s", "p50", "p99", "memory", "cpu", "steal"},
+			benchSteps...), "first error")
+		if err := os.WriteFile(out, []byte(strings.Join(header, "\t")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendTo := func(path, line string) error {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			return err
+		}
+		_, err = f.WriteString(line + "\n")
+		return errors.Join(err, f.Close())
+	}
+
+	for _, p := range plans {
+		target, root, runs := p.target, p.root, p.runs
 		for _, run := range runs {
 			server, opcache := run.server, run.opcache
-			label := map[string]string{"1": "on", "0": "off"}[opcache]
+			label := opcacheLabel[opcache]
 			t.Run(fmt.Sprintf("%s/%s/opcache-%s", target.name, server, label), func(t *testing.T) {
 				reseed(t, target, root)
 				container := start[server](t, target, root, opcache, clients)
 				writes := newBenchWrites()
-				runJourneys(t, target, benchAddr, max(clients, journeys/20), clients, writes) // warm-up
+				// A failure in the warm-up stops the run before it is measured: no row for a server that fails
+				if w := runJourneys(t, target, benchAddr, max(clients, journeys/20), clients, writes); w.errors > 0 {
+					t.Fatalf("warm-up: %d of %d journeys failed, first: %s", w.errors, w.journeys, w.firstError)
+				}
 				busy, steal, total := benchCPU(t)
 				r := runJourneys(t, target, benchAddr, journeys, clients, writes)
 				busyEnd, stealEnd, totalEnd := benchCPU(t)
@@ -902,20 +955,16 @@ func TestBenchmark(t *testing.T) {
 				for i := range stepMeans {
 					stepMeans[i] = mean(r.steps[i]).Round(10 * time.Microsecond).String()
 				}
-				// The servers that run the front controller have one Laravel row per suite: an
-				// application per request
-				name := target.name
-				if server == "fpm" || server == "frankenphp-classic" {
-					name = strings.TrimSuffix(name, "-fresh")
-				}
-				fields := []string{cmpOr(target.suite, "both"), name, server, label, strconv.Itoa(r.journeys), strconv.Itoa(r.errors),
+				fields := append(row(target, server, label), strconv.Itoa(r.journeys), strconv.Itoa(r.errors),
 					fmt.Sprintf("%.3f", float64(r.journeys-r.errors)/r.elapsed.Seconds()),
-					percentile(r.totals, 0.50).Round(10 * time.Microsecond).String(),
-					percentile(r.totals, 0.99).Round(10 * time.Microsecond).String(), memory,
+					percentile(r.totals, 0.50).Round(10*time.Microsecond).String(),
+					percentile(r.totals, 0.99).Round(10*time.Microsecond).String(), memory,
 					fmt.Sprintf("%.0f%%", 100*(busyEnd-busy)/(totalEnd-total)),
-					fmt.Sprintf("%.1f%%", 100*(stealEnd-steal)/(totalEnd-total))}
+					fmt.Sprintf("%.1f%%", 100*(stealEnd-steal)/(totalEnd-total)))
 				line := strings.Join(append(append(fields, stepMeans...), strings.Join(strings.Fields(r.firstError), " ")), "\t")
-				write(line)
+				if err := appendTo(out, line); err != nil {
+					t.Fatalf("%s: %v", out, err)
+				}
 				t.Log(line)
 				if r.errors > 0 {
 					t.Errorf("%d of %d journeys failed, first: %s", r.errors, r.journeys, r.firstError)
